@@ -14,7 +14,7 @@ body{margin:0;font-family:Arial,sans-serif;background:#edf2f7;color:#14213d}
 #map{height:38vh}
 .btns{display:flex;gap:6px;padding:8px}
 button{flex:1;padding:12px 4px;border:0;border-radius:6px;color:#fff;font-weight:bold}
-select{padding:8px}
+select,input[type=text]{padding:8px;border:1px solid #cbd5e1;border-radius:6px;min-width:0}
 table{width:100%;font-size:12px;border-collapse:collapse;background:#fff}
 td,th{padding:4px;border-bottom:1px solid #e2e8f0;text-align:center}
 .tabs{display:flex;gap:4px;padding:0 8px}
@@ -23,8 +23,32 @@ td,th{padding:4px;border-bottom:1px solid #e2e8f0;text-align:center}
 .pane{display:none}.pane.on{display:block}
 #chart{width:100%;height:130px;background:#fff;display:block}
 h4{margin:8px;font-size:13px}
+.join{display:flex;gap:6px;padding:8px;flex-wrap:wrap;align-items:center}
+.join input{flex:1 1 120px}
+.join button{flex:0 0 auto;padding:10px 12px}
+#netinfo{font-size:12px;padding:0 10px;color:#64748b}
+.pn{position:relative}
+.pn i{position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 3px #0006}
+.pn span{position:absolute;left:12px;top:-10px;background:#14213d;color:#fff;padding:1px 6px;border-radius:4px;font-size:11px;white-space:nowrap}
+.pn.old i{opacity:.4}.pn.old span{opacity:.6}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}
 </style></head><body>
 <div class="top"><div id="status">● Belum dimulai</div><div id="speed">0</div>KM/JAM</div>
+
+<!-- ===== Ruangan (mode online) ===== -->
+<div class="join" id="joinBox">
+ <input type="text" id="name" placeholder="Nama (mis. Budi)" maxlength="20">
+ <input type="text" id="room" placeholder="Kode ruangan" maxlength="32" autocapitalize="off">
+ <button id="rnd" style="background:#64748b" title="Buat kode acak">🎲</button>
+ <button id="join" style="background:#7c3aed">Gabung</button>
+</div>
+<div class="join" id="roomBar" hidden>
+ <button id="copy" style="background:#0891b2">🔗 Salin link</button>
+ <button id="fit" style="background:#0d9488">🎯 Lihat semua</button>
+ <button id="leave" style="background:#64748b">Keluar</button>
+</div>
+<div id="netinfo">Offline — gabung ruangan agar saling terlihat</div>
+
 <div class="grid">
  <div class="c">JARAK<b id="dist">0.00 km</b></div>
  <div class="c">DURASI<b id="time">00:00:00</b></div>
@@ -43,8 +67,15 @@ h4{margin:8px;font-size:13px}
  <select id="iv"><option value="500">500 m</option><option value="1000" selected>1 km</option><option value="2000">2 km</option></select>
  <label><input type="checkbox" id="voice" checked> 🔊 Baca jarak tiap 100 m</label></div>
 
-<div class="tabs"><button class="on" data-p="p1">Checkpoint</button><button data-p="p2">Statistik</button></div>
-<div class="pane on" id="p1">
+<div class="tabs"><button class="on" data-p="p3">Online</button><button data-p="p1">Checkpoint</button><button data-p="p2">Statistik</button></div>
+
+<div class="pane on" id="p3">
+<table><thead><tr><th>Nama</th><th>Jarak dari saya</th><th>Kecepatan</th><th>Perkiraan tiba</th><th>Update</th></tr></thead>
+<tbody id="peerRows"><tr><td colspan="5" style="color:#64748b">Belum ada orang lain di ruangan</td></tr></tbody></table>
+<div style="font-size:11px;color:#64748b;padding:6px 8px">Jarak = garis lurus (bukan rute jalan). Perkiraan tiba dihitung dari kecepatan terakhir orang tersebut.</div>
+</div>
+
+<div class="pane" id="p1">
 <table><thead><tr><th>Titik</th><th>Jarak</th><th>Kecepatan</th><th>Koordinat</th><th>Waktu</th></tr></thead>
 <tbody id="rows"></tbody></table></div>
 
@@ -64,6 +95,7 @@ h4{margin:8px;font-size:13px}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const map = L.map('map').setView([1.4748, 124.8421], 13);
@@ -73,6 +105,7 @@ const line = L.polyline([], {color: '#2563eb', weight: 5}).addTo(map);
 let marker = null, watchId = null, timer = null, wake = null, cpMarkers = [];
 let running = false, last = null, dist = 0, secs = 0, speed = 0, maxSp = 0, cp = 0, rows = [];
 let moveSecs = 0, nextVoice = 100, lastCpSecs = 0, lastCpDist = 0, samples = [], splits = [];
+let myPos = null;
 
 function hav(a, b) {
   const R = 6371000, r = Math.PI / 180;
@@ -82,6 +115,8 @@ function hav(a, b) {
 }
 const pad = n => String(n).padStart(2, '0');
 const fmt = s => `${pad(s / 3600 | 0)}:${pad(s % 3600 / 60 | 0)}:${pad(s % 60)}`;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtD = m => m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(2) + ' km';
 
 // ===== Baca jarak (suara) =====
 function speak(txt) {
@@ -102,7 +137,6 @@ function show() {
   $('avg').textContent = (secs ? dist / secs * 3.6 : 0).toFixed(1);
   $('max').textContent = maxSp.toFixed(1);
   $('cp').textContent = cp;
-  // statistik
   $('sMove').textContent = fmt(moveSecs);
   $('sIdle').textContent = fmt(Math.max(0, secs - moveSecs));
   $('sAvgM').textContent = (moveSecs ? dist / moveSecs * 3.6 : 0).toFixed(1);
@@ -157,24 +191,23 @@ function onPos(p) {
   const c = p.coords, pt = [c.latitude, c.longitude];
   $('acc').textContent = Math.round(c.accuracy) + ' m';
   if (c.accuracy > 30) return;                       // sinyal buruk diabaikan
+  myPos = pt;
   if (!marker) marker = L.circleMarker(pt, {radius: 8, color: '#fff', fillColor: '#0f172a', fillOpacity: 1}).addTo(map);
   else marker.setLatLng(pt);
   map.panTo(pt);
 
-  if (!last) { last = {pt, t: p.timestamp}; line.addLatLng(pt); addRow('START', pt); show(); return; }
+  if (!last) { last = {pt, t: p.timestamp}; line.addLatLng(pt); addRow('START', pt); sendPos(pt, c.accuracy); show(); return; }
 
   const d = hav(last.pt, pt), dt = (p.timestamp - last.t) / 1000;
-  if (d < 3 || dt <= 0) { speed = 0; show(); return; }  // diam / GPS bergoyang
+  if (d < 3 || dt <= 0) { speed = 0; sendPos(pt, c.accuracy); show(); return; }  // diam / GPS bergoyang
   dist += d;
   speed = (c.speed != null && !isNaN(c.speed) ? c.speed : d / dt) * 3.6;
   maxSp = Math.max(maxSp, speed);
   last = {pt, t: p.timestamp};
   line.addLatLng(pt);
+  sendPos(pt, c.accuracy);
 
-  // baca jarak tiap 100 m
   while (dist >= nextVoice) { sayDist(nextVoice); nextVoice += 100; }
-
-  // catat lokasi checkpoint tiap interval (default 1 km)
   const iv = +$('iv').value;
   while (dist >= (cp + 1) * iv) addCheckpoint(pt, (cp + 1) * iv);
   show();
@@ -184,27 +217,28 @@ async function start() {
   if (running) return;
   if (!navigator.geolocation) return alert('Browser tidak mendukung GPS.');
   running = true;
-  $('status').textContent = '● Tracking berjalan';
+  $('status').textContent = joined ? '● Tracking berjalan (lokasi dibagikan)' : '● Tracking berjalan';
   $('go').textContent = '■ SELESAI'; $('go').style.background = '#b45309';
-  speak('Perjalanan dimulai');
+  speak('Perjalanan dimulai'); setSharing();
   watchId = navigator.geolocation.watchPosition(onPos,
     e => alert('GPS error: ' + e.message + '\nPastikan izin lokasi diaktifkan dan memakai HTTPS.'),
     {enableHighAccuracy: true, maximumAge: 0, timeout: 15000});
   timer = setInterval(() => {
     secs++;
     if (speed > 2) moveSecs++;
-    if (secs % 3 === 0) samples.push(speed);        // data grafik tiap 3 detik
+    if (secs % 3 === 0) samples.push(speed);
     show();
   }, 1000);
-  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}  // layar tetap menyala
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 
 function stop() {
   if (!running) return;
-  running = false; last = null; speed = 0;
+  running = false; last = null; speed = 0; lastSent = null;
   navigator.geolocation.clearWatch(watchId);
   clearInterval(timer);
   if (wake) wake.release();
+  setSharing();
   $('status').textContent = '● Selesai';
   $('go').textContent = '▶ MULAI'; $('go').style.background = '#16834a';
   speak('Selesai. Total jarak ' + (dist / 1000).toFixed(2) + ' kilometer');
@@ -229,6 +263,164 @@ function csv() {
   a.href = URL.createObjectURL(blob); a.download = 'riwayat_gps_motor.csv'; a.click();
 }
 
+// ================= MODE ONLINE (Supabase Realtime) =================
+// Isi dua nilai ini dari Supabase: Project Settings > API
+const SUPABASE_URL = 'https://ytnvlvfprjznxnfmmmkx.supabase.co/rest/v1/';
+const SUPABASE_KEY = 'sb_publishable_QYkPxjihyb3R4SoiOm2upQ_UqlrAuuD';
+
+let sb = null, chan = null, joined = null, netOk = false, lastSent = null, lastSendT = 0, autoFitDone = false;
+const myId = Math.random().toString(36).slice(2, 10);
+const peers = new Map(), peerMarkers = new Map();
+const COLORS = ['#e11d48', '#f59e0b', '#10b981', '#8b5cf6', '#06b6d4', '#ec4899', '#84cc16', '#f97316'];
+const colorOf = id => COLORS[[...id].reduce((a, ch) => a + ch.charCodeAt(0), 0) % COLORS.length];
+
+// kirim posisi lewat Broadcast (maks 1x per detik, ditambah heartbeat tiap ~4 dtk)
+function push(o) {
+  if (!chan || !netOk || !joined) return;
+  chan.send({type: 'broadcast', event: 'pos', payload: {id: myId, name: joined.name, ...o}});
+  lastSendT = Date.now();
+}
+function sendPos(pt, acc) {
+  lastSent = {lat: pt[0], lng: pt[1], speed: Math.max(0, speed), acc: acc || 0};
+  if (Date.now() - lastSendT >= 1000) push(lastSent);
+}
+// Presence: beri tahu yang lain apakah saya sedang membagikan lokasi
+function setSharing() { if (chan && netOk && joined) chan.track({name: joined.name, sharing: running}); }
+
+setInterval(() => { if (running && lastSent && Date.now() - lastSendT > 3500) push(lastSent); }, 1000);
+
+function setNet(ok) {
+  $('netinfo').textContent = !joined ? 'Offline — gabung ruangan agar saling terlihat'
+    : ok ? `● Terhubung · ruangan "${joined.room}" · ${peers.size + 1} online`
+         : `○ Menyambung… · ruangan "${joined.room}"`;
+  $('netinfo').style.color = ok ? '#16834a' : '#b45309';
+}
+
+function joinRoom() {
+  const name = $('name').value.trim(), room = $('room').value.trim().toLowerCase();
+  if (!name) return alert('Isi nama dulu.');
+  if (!/^[a-z0-9_-]{3,32}$/.test(room)) return alert('Kode ruangan 3-32 karakter: huruf, angka, - atau _');
+  if (SUPABASE_URL.includes('PROJECT-ID')) return alert('Isi SUPABASE_URL dan SUPABASE_KEY di index.html dulu.');
+  try { localStorage.setItem('gps_name', name); } catch (e) {}
+  joined = {name, room};
+  $('joinBox').hidden = true; $('roomBar').hidden = false;
+  history.replaceState(null, '', '?room=' + encodeURIComponent(room));
+  autoFitDone = false;
+
+  sb = sb || supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  chan = sb.channel('gps:' + room, {config: {broadcast: {self: false}, presence: {key: myId}}});
+
+  chan.on('presence', {event: 'sync'}, () => {
+    const st = chan.presenceState(), ids = new Set(Object.keys(st));
+    ids.forEach(id => {
+      if (id === myId) return;
+      const metas = st[id], meta = metas[metas.length - 1];
+      const p = peers.get(id) || {id, lat: null, lng: null, speed: 0, acc: 0, ts: 0};
+      p.name = meta.name || 'Anon';
+      if (!meta.sharing) { p.lat = p.lng = null; p.speed = 0; }
+      peers.set(id, p);
+    });
+    [...peers.keys()].forEach(id => { if (!ids.has(id)) peers.delete(id); });
+    renderPeers();
+  });
+
+  chan.on('broadcast', {event: 'pos'}, ({payload: m}) => {
+    if (!m || m.id === myId || typeof m.lat !== 'number' || typeof m.lng !== 'number') return;
+    const p = peers.get(m.id) || {id: m.id};
+    Object.assign(p, {name: String(m.name || 'Anon').slice(0, 20), lat: m.lat, lng: m.lng,
+      speed: +m.speed || 0, acc: +m.acc || 0, ts: Date.now()});
+    peers.set(m.id, p);
+    renderPeers();
+  });
+
+  chan.subscribe(async status => {
+    if (!joined) return;
+    if (status === 'SUBSCRIBED') {
+      netOk = true;
+      await chan.track({name: joined.name, sharing: running});
+      if (running && lastSent) push(lastSent);
+      setNet(true);
+    } else if (['CLOSED', 'CHANNEL_ERROR', 'TIMED_OUT'].includes(status)) {
+      netOk = false; setNet(false);
+    }
+  });
+
+  // ambil posisi saya sekali (untuk hitung jarak ke orang lain), tanpa membagikannya
+  if (!running && navigator.geolocation)
+    navigator.geolocation.getCurrentPosition(p => { myPos = [p.coords.latitude, p.coords.longitude]; renderPeers(); }, () => {}, {enableHighAccuracy: true, timeout: 10000});
+}
+
+function leaveRoom() {
+  const c = chan; joined = null; netOk = false; chan = null;
+  if (c) { try { c.untrack(); } catch (e) {} sb.removeChannel(c); }
+  peers.clear(); renderPeers(); setNet(false);
+  $('joinBox').hidden = false; $('roomBar').hidden = true;
+}
+
+function renderPeers() {
+  const seen = new Set();
+  const now = Date.now();
+  peers.forEach(p => {
+    if (p.lat == null) return;
+    seen.add(p.id);
+    const old = now - p.ts > 30000;
+    const icon = L.divIcon({className: '', iconSize: [0, 0],
+      html: `<div class="pn${old ? ' old' : ''}"><i style="background:${colorOf(p.id)}"></i><span>${esc(p.name)}</span></div>`});
+    let mk = peerMarkers.get(p.id);
+    if (!mk) { mk = L.marker([p.lat, p.lng], {icon, zIndexOffset: 500}).addTo(map); peerMarkers.set(p.id, mk); }
+    else { mk.setLatLng([p.lat, p.lng]); mk.setIcon(icon); }
+  });
+  peerMarkers.forEach((mk, id) => { if (!seen.has(id)) { map.removeLayer(mk); peerMarkers.delete(id); } });
+
+  // pertama kali ada orang berbagi lokasi, zoom agar semua terlihat
+  if (!autoFitDone && seen.size && !running) { fitAll(); autoFitDone = true; }
+
+  // tabel
+  const list = [...peers.values()];
+  if (!list.length) {
+    $('peerRows').innerHTML = '<tr><td colspan="5" style="color:#64748b">Belum ada orang lain di ruangan</td></tr>';
+  } else {
+    $('peerRows').innerHTML = list.map(p => {
+      const nm = `<span class="dot" style="background:${colorOf(p.id)}"></span>${esc(p.name)}`;
+      if (p.lat == null) return `<tr><td>${nm}</td><td colspan="4" style="color:#64748b">👀 hanya melihat</td></tr>`;
+      const d = myPos ? hav(myPos, [p.lat, p.lng]) : null, age = Math.round((now - p.ts) / 1000);
+      const eta = d != null && p.speed > 3 ? Math.max(1, Math.round(d / (p.speed / 3.6) / 60)) + ' mnt' : '-';
+      return `<tr><td>${nm}</td><td>${d != null ? fmtD(d) : '?'}</td><td>${p.speed.toFixed(0)} km/j</td><td>${eta}</td>` +
+             `<td style="color:${age > 30 ? '#dc2626' : '#64748b'}">${age < 60 ? age + ' dtk' : Math.round(age / 60) + ' mnt'}</td></tr>`;
+    }).join('');
+  }
+  if (joined) setNet(netOk);
+}
+
+function fitAll() {
+  const pts = [];
+  if (myPos) pts.push(myPos);
+  peers.forEach(p => { if (p.lat != null) pts.push([p.lat, p.lng]); });
+  if (pts.length > 1) map.fitBounds(pts, {padding: [40, 40], maxZoom: 17});
+  else if (pts.length === 1) map.setView(pts[0], 16);
+}
+
+function randomCode() {
+  const a = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const r = crypto.getRandomValues(new Uint8Array(8));
+  return [...r].map(x => a[x % a.length]).join('');
+}
+
+$('rnd').onclick = () => { $('room').value = randomCode(); };
+$('join').onclick = joinRoom;
+$('leave').onclick = leaveRoom;
+$('fit').onclick = fitAll;
+$('copy').onclick = async () => {
+  const url = location.origin + location.pathname + '?room=' + encodeURIComponent(joined.room);
+  try { await navigator.clipboard.writeText(url); alert('Link disalin:\n' + url); } catch (e) { prompt('Salin link ini:', url); }
+};
+setInterval(() => { if (peers.size) renderPeers(); }, 1000);   // segarkan "x detik lalu"
+
+// isi awal dari URL ?room=... dan nama tersimpan
+try { $('name').value = localStorage.getItem('gps_name') || ''; } catch (e) {}
+$('room').value = new URLSearchParams(location.search).get('room') || '';
+
+// ================= EVENT UI LAMA =================
 $('iv').onchange = () => { cp = Math.floor(dist / +$('iv').value); show(); };
 $('go').onclick = () => running ? stop() : start();
 $('reset').onclick = reset; $('csv').onclick = csv;
