@@ -30,7 +30,8 @@ h4{margin:8px;font-size:13px}
 #netinfo{font-size:12px;padding:0 10px;color:#64748b}
 .pn{position:relative}
 .pn i{position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 3px #0006}
-.pn span{position:absolute;left:12px;top:-10px;background:#14213d;color:#fff;padding:1px 6px;border-radius:4px;font-size:11px;white-space:nowrap}
+.pn span{position:absolute;left:0;top:-36px;transform:translateX(-50%);background:#14213d;color:#fff;padding:2px 7px;border-radius:5px;font-size:12px;font-weight:bold;white-space:nowrap;box-shadow:0 1px 3px #0005}
+.pn span::after{content:'';position:absolute;left:50%;bottom:-5px;margin-left:-5px;border:5px solid transparent;border-bottom:0;border-top-color:inherit}
 .pn.old i{opacity:.4}.pn.old span{opacity:.6}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px}
 </style></head><body>
@@ -195,7 +196,7 @@ function onPos(p) {
   $('acc').textContent = Math.round(c.accuracy) + ' m';
   if (c.accuracy > 30) return;                       // sinyal buruk diabaikan
   myPos = pt;
-  if (!marker) marker = L.circleMarker(pt, {radius: 8, color: '#fff', fillColor: '#0f172a', fillOpacity: 1}).addTo(map);
+  if (!marker) marker = L.marker(pt, {icon: meIcon(), zIndexOffset: 1000}).addTo(map);
   else marker.setLatLng(pt);
   if (joined && $('auto').checked) autoFit(); else map.panTo(pt);
 
@@ -305,7 +306,7 @@ function joinRoom() {
   if (!/^[a-z0-9_-]{3,32}$/.test(room)) return alert('Kode ruangan 3-32 karakter: huruf, angka, - atau _');
   if (SUPABASE_URL.includes('PROJECT-ID')) return alert('Isi SUPABASE_URL dan SUPABASE_KEY di index.html dulu.');
   try { localStorage.setItem('gps_name', name); } catch (e) {}
-  joined = {name, room};
+  joined = {name, room}; if (marker) marker.setIcon(meIcon());
   $('joinBox').hidden = true; $('roomBar').hidden = false;
   history.replaceState(null, '', '?room=' + encodeURIComponent(room));
   autoFitDone = false;
@@ -353,9 +354,11 @@ function joinRoom() {
     navigator.geolocation.getCurrentPosition(p => { showMe([p.coords.latitude, p.coords.longitude]); renderPeers(); }, () => {}, {enableHighAccuracy: true, timeout: 10000});
 }
 
+const meIcon = () => L.divIcon({className: '', iconSize: [0, 0],
+  html: `<div class="pn me"><i style="background:#0f172a"></i><span style="border-top-color:#14213d">Saya${joined ? ' (' + esc(joined.name) + ')' : ''}</span></div>`});
 function showMe(pt) {
   myPos = pt;
-  if (!marker) marker = L.circleMarker(pt, {radius: 8, color: '#fff', fillColor: '#0f172a', fillOpacity: 1}).addTo(map);
+  if (!marker) marker = L.marker(pt, {icon: meIcon(), zIndexOffset: 1000}).addTo(map);
   else marker.setLatLng(pt);
 }
 
@@ -394,7 +397,7 @@ function renderPeers() {
     seen.add(p.id);
     const old = now - p.ts > 30000;
     const icon = L.divIcon({className: '', iconSize: [0, 0],
-      html: `<div class="pn${old ? ' old' : ''}"><i style="background:${colorOf(p.id)}"></i><span>${esc(p.name)}</span></div>`});
+      html: `<div class="pn${old ? ' old' : ''}"><i style="background:${colorOf(p.id)}"></i><span style="background:${colorOf(p.id)};border-top-color:${colorOf(p.id)}">${esc(p.name)}</span></div>`});
     let mk = peerMarkers.get(p.id);
     if (!mk) { mk = L.marker([p.lat, p.lng], {icon, zIndexOffset: 500}).addTo(map); peerMarkers.set(p.id, mk); }
     else { mk.setLatLng([p.lat, p.lng]); mk.setIcon(icon); }
