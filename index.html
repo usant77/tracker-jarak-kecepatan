@@ -11,7 +11,8 @@ body{margin:0;font-family:Arial,sans-serif;background:#edf2f7;color:#14213d}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px}
 .c{background:#fff;padding:8px;border-radius:6px;font-size:11px;color:#64748b}
 .c b{display:block;font-size:16px;color:#14213d}
-#map{height:38vh}
+#map{height:55vh}
+body.big #map{height:85vh}
 .btns{display:flex;gap:6px;padding:8px}
 button{flex:1;padding:12px 4px;border:0;border-radius:6px;color:#fff;font-weight:bold}
 select,input[type=text]{padding:8px;border:1px solid #cbd5e1;border-radius:6px;min-width:0}
@@ -45,7 +46,9 @@ h4{margin:8px;font-size:13px}
 <div class="join" id="roomBar" hidden>
  <button id="copy" style="background:#0891b2">🔗 Salin link</button>
  <button id="fit" style="background:#0d9488">🎯 Lihat semua</button>
+ <button id="big" style="background:#475569">⛶ Besar</button>
  <button id="leave" style="background:#64748b">Keluar</button>
+ <label style="font-size:12px;flex:1 1 100%"><input type="checkbox" id="auto" checked> Otomatis tampilkan semua orang di peta</label>
 </div>
 <div id="netinfo">Offline — gabung ruangan agar saling terlihat</div>
 
@@ -194,7 +197,7 @@ function onPos(p) {
   myPos = pt;
   if (!marker) marker = L.circleMarker(pt, {radius: 8, color: '#fff', fillColor: '#0f172a', fillOpacity: 1}).addTo(map);
   else marker.setLatLng(pt);
-  map.panTo(pt);
+  if (joined && $('auto').checked) autoFit(); else map.panTo(pt);
 
   if (!last) { last = {pt, t: p.timestamp}; line.addLatLng(pt); addRow('START', pt); sendPos(pt, c.accuracy); show(); return; }
 
@@ -347,8 +350,34 @@ function joinRoom() {
 
   // ambil posisi saya sekali (untuk hitung jarak ke orang lain), tanpa membagikannya
   if (!running && navigator.geolocation)
-    navigator.geolocation.getCurrentPosition(p => { myPos = [p.coords.latitude, p.coords.longitude]; renderPeers(); }, () => {}, {enableHighAccuracy: true, timeout: 10000});
+    navigator.geolocation.getCurrentPosition(p => { showMe([p.coords.latitude, p.coords.longitude]); renderPeers(); }, () => {}, {enableHighAccuracy: true, timeout: 10000});
 }
+
+function showMe(pt) {
+  myPos = pt;
+  if (!marker) marker = L.circleMarker(pt, {radius: 8, color: '#fff', fillColor: '#0f172a', fillOpacity: 1}).addTo(map);
+  else marker.setLatLng(pt);
+}
+
+let lastFit = 0;
+function autoFit() {
+  if (!joined || !$('auto').checked || Date.now() - lastFit < 2500) return;
+  if (![...peers.values()].some(p => p.lat != null)) return;
+  lastFit = Date.now(); fitAll();
+}
+// sentuh/geser/zoom peta manual = matikan auto-fit supaya tidak "ditarik balik"
+['mousedown', 'wheel', 'touchstart'].forEach(ev => map.getContainer().addEventListener(ev, () => { $('auto').checked = false; }, {passive: true}));
+$('auto').onchange = () => { if ($('auto').checked) { lastFit = 0; autoFit(); } };
+$('big').onclick = () => {
+  document.body.classList.toggle('big');
+  $('big').textContent = document.body.classList.contains('big') ? '⛶ Kecil' : '⛶ Besar';
+  setTimeout(() => map.invalidateSize(), 100);
+};
+$('peerRows').onclick = e => {
+  const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+  const p = peers.get(tr.dataset.id);
+  if (p && p.lat != null) { $('auto').checked = false; map.flyTo([p.lat, p.lng], 17); window.scrollTo({top: 0, behavior: 'smooth'}); }
+};
 
 function leaveRoom() {
   const c = chan; joined = null; netOk = false; chan = null;
@@ -372,8 +401,7 @@ function renderPeers() {
   });
   peerMarkers.forEach((mk, id) => { if (!seen.has(id)) { map.removeLayer(mk); peerMarkers.delete(id); } });
 
-  // pertama kali ada orang berbagi lokasi, zoom agar semua terlihat
-  if (!autoFitDone && seen.size && !running) { fitAll(); autoFitDone = true; }
+  autoFit();
 
   // tabel
   const list = [...peers.values()];
@@ -382,10 +410,10 @@ function renderPeers() {
   } else {
     $('peerRows').innerHTML = list.map(p => {
       const nm = `<span class="dot" style="background:${colorOf(p.id)}"></span>${esc(p.name)}`;
-      if (p.lat == null) return `<tr><td>${nm}</td><td colspan="4" style="color:#64748b">👀 hanya melihat</td></tr>`;
+      if (p.lat == null) return `<tr><td>${nm}</td><td colspan="4" style="color:#64748b">👀 belum membagikan lokasi (belum tekan ▶ MULAI)</td></tr>`;
       const d = myPos ? hav(myPos, [p.lat, p.lng]) : null, age = Math.round((now - p.ts) / 1000);
       const eta = d != null && p.speed > 3 ? Math.max(1, Math.round(d / (p.speed / 3.6) / 60)) + ' mnt' : '-';
-      return `<tr><td>${nm}</td><td>${d != null ? fmtD(d) : '?'}</td><td>${p.speed.toFixed(0)} km/j</td><td>${eta}</td>` +
+      return `<tr data-id="${p.id}" style="cursor:pointer"><td>${nm}</td><td>${d != null ? fmtD(d) : '?'}</td><td>${p.speed.toFixed(0)} km/j</td><td>${eta}</td>` +
              `<td style="color:${age > 30 ? '#dc2626' : '#64748b'}">${age < 60 ? age + ' dtk' : Math.round(age / 60) + ' mnt'}</td></tr>`;
     }).join('');
   }
